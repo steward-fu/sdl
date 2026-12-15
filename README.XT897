@@ -4,5 +4,5 @@ How to build the source code:
 $ ./autogen.sh
 $ ./configure --enable-xt897 --build=arm-linux
 
-08/11/2025
+15/12/2026
 Steward Fu

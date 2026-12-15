@@ -1,5 +1,5 @@
 // LGPL-2.1 License
-// (C) 2025 Steward Fu <steward.fu@gmail.com>
+// (C) 2026 Steward Fu <steward.fu@gmail.com>
 
 #include "SDL_config.h"
 
@@ -9,8 +9,8 @@
 #include "SDL_error.h"
 #include "SDL_video.h"
 #include "SDL_mouse.h"
-#include "sfos_video.h"
-#include "sfos_event.h"
+#include "xt897_video.h"
+#include "xt897_event.h"
 
 #include <SDL_image.h>
 
@@ -19,7 +19,7 @@
 #include "../../events/SDL_events_c.h"
 
 #if DEBUG
-    #define debug(...) printf("[SDL] "__VA_ARGS__)
+    #define debug(...) { printf("[SDL] %s, ", __func__); printf(__VA_ARGS__); }
 #else
     #define debug(...) (void)0
 #endif
@@ -28,56 +28,31 @@
 
 extern uint8_t mykey[KEY_MAX][2];
 
-typedef enum {
-    FILTER_PIXEL = 0,
-    FILTER_BLUR
-} sfos_filter_t;
-
-static int pixel_perfect = 1;
-static wayland wl = { 0 };
-static sfos_filter_t filter = 0;
-static int reload_shader = 0;
-static char shader_name[MAX_PATH] = { 0 };
+static xt897_wayland_t wl = { 0 };
 
 static EGLint surf_cfg[] = {
     EGL_SURFACE_TYPE,
     EGL_WINDOW_BIT,
     EGL_RENDERABLE_TYPE,
     EGL_OPENGL_ES2_BIT,
-    EGL_RED_SIZE,
-    8,
-    EGL_GREEN_SIZE,
-    8,
-    EGL_BLUE_SIZE,
-    8,
-    EGL_ALPHA_SIZE,
-    8,
+    EGL_RED_SIZE,   8,
+    EGL_GREEN_SIZE, 8,
+    EGL_BLUE_SIZE,  8,
+    EGL_ALPHA_SIZE, 8,
     EGL_NONE
 };
 
 static EGLint ctx_cfg[] = {
-    EGL_CONTEXT_CLIENT_VERSION, 
-    2, 
+    EGL_CONTEXT_CLIENT_VERSION, 2,
     EGL_NONE
 };
 
-#if defined(XT897) || defined(XT894)
 static GLfloat bg_vertices[] = {
     -1.0f,  1.0f, 0.0f, 0.0f, 0.0f, 
     -1.0f, -1.0f, 0.0f, 0.0f, 1.0f,
      1.0f, -1.0f, 0.0f, 1.0f, 1.0f, 
      1.0f,  1.0f, 0.0f, 1.0f, 0.0f
 };
-#endif
-
-#if defined(QX1000) || defined(QX1050)
-static GLfloat bg_vertices[] = {
-    -1.0f,  1.0f, 0.0f, 0.0f, 0.0f,
-    -1.0f, -1.0f, 0.0f, 0.0f, 1.0f,
-     1.0f, -1.0f, 0.0f, 1.0f, 1.0f,
-     1.0f,  1.0f, 0.0f, 1.0f, 0.0f
-};
-#endif
 
 static GLfloat fb_vertices[] = {
     -0.5f,  0.5f, 0.0f, 0.0f, 0.0f, 
@@ -97,13 +72,8 @@ static const char *def_vert_src =
 
 "   void main()                                                             \n"
 "   {                                                                       \n"
-"       const float angle = 270.0 * (3.1415 * 2.0) / 360.0;                 \n"
-"       mat4 rot = mat4(                                                    \n"
-"           cos(angle), -sin(angle), 0.0, 0.0,                              \n"
-"           sin(angle),  cos(angle), 0.0, 0.0,                              \n"
-"                  0.0,         0.0, 1.0, 0.0,                              \n"
-"                  0.0,         0.0, 0.0, 1.0);                             \n"
-"       gl_Position = vert_tex_pos * rot;                                   \n"
+"       gl_Position = vec4(vert_tex_pos.y, -vert_tex_pos.x,                 \n"
+"                          vert_tex_pos.z,  vert_tex_pos.w);                \n"
 "       frag_tex_coord = vert_tex_coord;                                    \n"
 "}                                                                          \n";
 
@@ -171,12 +141,7 @@ static const char *def_frag_lcd3x_src =
 "    gl_FragColor = vec4(color.x, color.y, color.z, 1.0);\n"
 "}\n";
 
-static void cb_handle(
-    void* dat,
-    struct wl_registry* reg,
-    uint32_t id,
-    const char* intf,
-    uint32_t ver)
+static void cb_handle(void* dat, struct wl_registry* reg, uint32_t id, const char* intf, uint32_t ver)
 {
     if (strcmp(intf, "wl_compositor") == 0) {
         wl.compositor = wl_registry_bind(reg, id, &wl_compositor_interface, 1);
@@ -217,27 +182,30 @@ static void* disp_handler(void* pParam)
 static void* input_handler(void* pParam)
 {
     int fd = -1;
+    struct pollfd pfd = { 0 };
     struct input_event ev = { 0 };
     const char *path = DEV_PATH;
 
     debug("%s++\n", __func__);
 
-    fd = open(path, O_RDONLY);
+    fd = open(path, O_RDONLY | O_NONBLOCK);
     if (fd < 0) {
         debug("%s, failed to open %s\n", __func__, path);
         return NULL;
     }
 
-    fcntl(fd, F_SETFL, O_NONBLOCK);
+    pfd.fd = fd;
+    pfd.events = POLLIN;
     while (wl.thread.running) {
-        if (read(fd, &ev, sizeof(struct input_event)) > 0) {
-            if (ev.type == EV_KEY) {
+        if (poll(&pfd, 1, 100) <= 0) {
+            continue;
+        }
+
+        while (read(fd, &ev, sizeof(struct input_event)) == sizeof(struct input_event)) {
+            if ((ev.type == EV_KEY) && (ev.code < KEY_MAX) && (ev.value <= 1)) {
                 mykey[ev.code][ev.value] = 1;
                 debug("%s, code:%d, value:%d\n", __func__, ev.code, ev.value);
             }
-        }
-        else {
-            usleep(15000);
         }
     }
     close(fd);
@@ -251,12 +219,7 @@ static void cb_ping(void* dat, struct wl_shell_surface* shell_surf, uint32_t ser
     wl_shell_surface_pong(shell_surf, serial);
 }
 
-static void cb_configure(
-    void* dat,
-    struct wl_shell_surface* shell_surf,
-    uint32_t edges,
-    int32_t w,
-    int32_t h)
+static void cb_configure(void* dat, struct wl_shell_surface* shell_surf, uint32_t edges, int32_t w, int32_t h)
 {
 }
 
@@ -272,6 +235,7 @@ static const struct wl_shell_surface_listener cb_shell_surf = {
 
 static void egl_quit(void)
 {
+#if 0
     eglSwapBuffers(wl.egl.display, wl.egl.surface);
     eglDestroySurface(wl.egl.display, wl.egl.surface);
     eglDestroyContext(wl.egl.display, wl.egl.context);
@@ -279,26 +243,38 @@ static void egl_quit(void)
 
     glUseProgram(0);
     glDeleteProgram(wl.egl.program);
+#else
+    glUseProgram(0);
+    if (wl.egl.program) {
+        glDeleteProgram(wl.egl.program);
+        wl.egl.program = 0; 
+    }    
+    if (wl.egl.tex) {
+        glDeleteTextures(1, &wl.egl.tex);
+        wl.egl.tex = 0; 
+    }
+
+    eglMakeCurrent(wl.egl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    eglDestroySurface(wl.egl.display, wl.egl.surface);
+    eglDestroyContext(wl.egl.display, wl.egl.context);
+    eglTerminate(wl.egl.display);
+#endif
 }
 
 static void wl_quit(void)
 {
+    wl_egl_window_destroy(wl.window);
     wl_shell_surface_destroy(wl.shell_surface);
     wl_shell_destroy(wl.shell);
     wl_surface_destroy(wl.surface);
     wl_compositor_destroy(wl.compositor);
     wl_registry_destroy(wl.registry);
-    wl_egl_window_destroy(wl.window);
     wl_display_disconnect(wl.display);
 
-    free(wl.pixels);
-    wl.pixels = NULL;
-
-    free(wl.fg);
-    wl.fg = NULL;
-
-    free(wl.bg);
-    wl.bg = NULL;
+    for (int i = 0; i < 2; i++) {
+        free(wl.pixels[i]);
+        wl.pixels[i] = NULL;
+    }
 }
 
 static void wl_init(void)
@@ -326,9 +302,6 @@ static void wl_init(void)
     debug("%s, wl.shell @%p\n", __func__, wl.shell);
     debug("%s, wl.shell_surface @%p\n", __func__, wl.shell_surface);
     debug("%s, wl.region @%p\n", __func__, wl.region);
-
-    wl.fg = calloc(LCD_W * LCD_H * 4, 1);
-    wl.bg = calloc(LCD_W * LCD_H * 4, 1);
 }
 
 static int apply_shader_code(const char *name)
@@ -421,7 +394,7 @@ static void egl_init(void)
     EGLint major = 0;
     EGLint minor = 0;
     EGLConfig cfg = 0;
-    const char *shader = getenv("SFOS_SHADER");
+    const char *shader = "LCD3X";
 
     wl.egl.display = eglGetDisplay((EGLNativeDisplayType)wl.display);
     eglInitialize(wl.egl.display, &major, &minor);
@@ -437,7 +410,7 @@ static void egl_init(void)
     glBindTexture(GL_TEXTURE_2D, wl.egl.tex);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 
-    if (filter == FILTER_PIXEL) {
+    if (wl.filter == FILTER_PIXEL) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     }
@@ -461,6 +434,11 @@ static void egl_init(void)
 
 static void* draw_handler(void* pParam)
 {
+    int tex_w = 0;
+    int tex_h = 0;
+    GLenum tex_fmt = 0;
+    GLenum tex_type = 0;
+
     debug("%s++\n", __func__);
 
     wl_init();
@@ -470,12 +448,15 @@ static void* draw_handler(void* pParam)
     eglSwapInterval(wl.egl.display, 1);
 
     while (wl.thread.running) {
-        if (reload_shader) {
-            reload_shader = 0;
-            apply_shader_code(shader_name);
-        }
+        if (wl.disp_ready && wl.preflip != wl.flip) {
+            const int w = wl.info.w;
+            const int h = wl.info.h;
+            const int bpp = wl.info.bpp;
+            const GLenum fmt = (bpp == 16) ? GL_RGB : (wl.swap_color ? GL_BGRA : GL_RGBA);
+            const GLenum type = (bpp == 16) ? GL_UNSIGNED_SHORT_5_6_5 : GL_UNSIGNED_BYTE;
 
-        if (wl.disp_ready && wl.flip) {
+            wl.preflip = wl.flip;
+
             glUniform4f(wl.egl.screen, wl.info.w, wl.info.h, 1.0 / wl.info.w, 1.0 / wl.info.h);
             glVertexAttribPointer(
                 wl.egl.pos,
@@ -495,57 +476,31 @@ static void* draw_handler(void* pParam)
                 &fb_vertices[3]
             );
 
-            glTexImage2D(
+            if ((w != tex_w) || (h != tex_h) || (fmt != tex_fmt) || (type != tex_type)) {
+                glTexImage2D(GL_TEXTURE_2D, 0, fmt, w, h, 0, fmt, type, NULL);
+                tex_w = w;
+                tex_h = h;
+                tex_fmt = fmt;
+                tex_type = type;
+            }
+            glTexSubImage2D(
                 GL_TEXTURE_2D,
                 0,
-                wl.info.bpp == 16 ? GL_RGB : (wl.swap_color ? GL_BGRA : GL_RGBA),
-                wl.info.w,
-                wl.info.h,
                 0,
-                wl.info.bpp == 16 ? GL_RGB : (wl.swap_color ? GL_BGRA : GL_RGBA),
-                wl.info.bpp == 16 ? GL_UNSIGNED_SHORT_5_6_5 : GL_UNSIGNED_BYTE,
-                wl.fg
+                0,
+                w,
+                h,
+                fmt,
+                type,
+                wl.pixels[wl.preflip ^ 1]
             );
             glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, indices);
-            eglSwapBuffers(wl.egl.display, wl.egl.surface);
-            wl.flip = 0;
 
-#if 1
+            wl.vsync = 1;
+            eglSwapBuffers(wl.egl.display, wl.egl.surface);
+
             glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
             glClear(GL_COLOR_BUFFER_BIT);
-#else
-            glVertexAttribPointer(
-                wl.egl.pos,
-                3,
-                GL_FLOAT,
-                GL_FALSE,
-                5 * sizeof(GLfloat),
-                bg_vertices
-            );
-
-            glVertexAttribPointer(
-                wl.egl.coord,
-                2,
-                GL_FLOAT,
-                GL_FALSE,
-                5 * sizeof(GLfloat),
-                &bg_vertices[3]
-            );
-
-            glTexImage2D(
-                GL_TEXTURE_2D,
-                0,
-                GL_RGB,
-                LCD_H,
-                LCD_W,
-                0,
-                GL_RGB,
-                GL_UNSIGNED_SHORT_5_6_5,
-                wl.bg
-            );
-
-            glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, indices);
-#endif
         }
         else {
             usleep(10);
@@ -612,20 +567,20 @@ static int video_init(_THIS, SDL_PixelFormat* vformat)
 
     debug("%s\n", __func__);
 
-    var = getenv("SFOS_FILTER");
-    if (var && !strcmp(var, "BLUR")) {
-        filter = FILTER_BLUR;
+    var = getenv("SFOS_BLUR");
+    if (var && !strcmp(var, "1")) {
+        wl.filter = FILTER_BLUR;
     }
     else {
-        filter = FILTER_PIXEL;
+        wl.filter = FILTER_PIXEL;
     }
 
     var = getenv("SFOS_STRETCH");
-    if (var && !strcmp(var, "ASPECT")) {
-        pixel_perfect = 0;
+    if (var && !strcmp(var, "1")) {
+        wl.aspect = 1;
     }
     else {
-        pixel_perfect = 1;
+        wl.aspect = 0;
     }
 
     wl.thread.running = 1;
@@ -663,7 +618,7 @@ static int change_geometry(int w, int h, int bpp)
     float c1 = (float)LCD_W / wl.info.h;
     float scale = c0 > c1 ? c1 : c0;
 
-    if (pixel_perfect) {
+    if (wl.aspect == 0) {
         scale = (int)scale;
     }
     if (scale <= 0) {
@@ -705,14 +660,20 @@ static SDL_Surface* set_video_mode(_THIS, SDL_Surface* current, int w, int h, in
 		return NULL;
 	}
 
-    wl.swap_color = 0;
-    wl.pixels = calloc(w * h * (bpp / 8), 1);
+    for (int i = 0; i < 2; i++) {
+        if (wl.pixels[i]) {
+            free(wl.pixels[i]);
+        }
+        wl.pixels[i] = calloc(w * h * (bpp / 8), 1);
+    }
 
+    wl.flip = 0;
+    wl.preflip = 0;
 	current->flags = flags | SDL_PREALLOC;
 	current->w = w;
 	current->h = h;
     current->pitch = w * (bpp / 8);
-    current->pixels = wl.pixels;
+    current->pixels = wl.pixels[wl.flip];
 
     return current;
 }
@@ -751,18 +712,19 @@ static int flip_hw_surface(_THIS, SDL_Surface* surface)
     );
 
     if (wl.disp_ready && wl.draw_ready && wl.info.w && wl.info.h && wl.info.bpp) {
-        while (wl.flip) {
+        wl.vsync = 0;
+
+        wl.flip ^= 1;
+        surface->pixels = wl.pixels[wl.flip];
+
+        while (wl.vsync == 0) {
             usleep(10);
         }
 
-        memcpy(
-            wl.fg,
-            surface ? surface->pixels : wl.pixels,
-            wl.info.w * wl.info.h * (wl.info.bpp / 8)
-        );
-
-        wl.flip = 1;
         debug("flip complete\n");
+    }
+    else {
+        debug("invalid parameters, not flip screen\n");
     }
 
     return 0;
@@ -770,7 +732,14 @@ static int flip_hw_surface(_THIS, SDL_Surface* surface)
 
 static void update_rects(_THIS, int numrects, SDL_Rect* rects)
 {
-    flip_hw_surface(NULL, NULL);
+    SDL_Surface *s = this->screen;
+
+    if (!s || (numrects <= 0)) {
+        return;
+    }
+
+    flip_hw_surface(this, s);
+    memcpy(wl.pixels[wl.flip], wl.pixels[wl.flip ^ 1], s->pitch * s->h);
 }
 
 static int set_colors(_THIS, int firstcolor, int ncolors, SDL_Color* colors)
@@ -797,6 +766,7 @@ static SDL_VideoDevice* create_device(int devindex)
         return 0;
     }
 
+    SDL_memset(device, 0, sizeof(*device));
     device->VideoInit = video_init;
     device->ListModes = list_modes;
     device->SetVideoMode = set_video_mode;
@@ -818,8 +788,8 @@ static SDL_VideoDevice* create_device(int devindex)
     device->IconifyWindow = NULL;
     device->GrabInput = NULL;
     device->GetWMInfo = NULL;
-    device->InitOSKeymap = sfos_init_os_keymap;
-    device->PumpEvents = sfos_pump_events;
+    device->InitOSKeymap = xt897_init_os_keymap;
+    device->PumpEvents = xt897_pump_events;
     device->free = delete_device;
     device->CreateWMCursor = NULL;
     device->ShowWMCursor = NULL;
@@ -839,42 +809,6 @@ VideoBootStrap sfos_bootstrap = {
 int swap_color(int val)
 {
     wl.swap_color = !!val;
-
-    return 0;
-}
-
-int load_shader_code(const char *name)
-{
-    reload_shader = 1;
-
-    shader_name[0] = 0;
-    if (name) {
-        strcpy(shader_name, name);
-    }
-
-    return 0;
-}
-
-int load_bg_image(const char* path)
-{
-    if (wl.bg == NULL) {
-        return -1;
-    }
-
-    memset(wl.bg, 0, LCD_W * LCD_H * 4);
-    if (path == NULL) {
-        return 0;
-    }
-
-    SDL_Surface *png = IMG_Load(path);
-    if (png) {
-        SDL_Surface *tmp = SDL_CreateRGBSurface(SDL_SWSURFACE, 64, 64, 16, 0, 0, 0, 0);
-        SDL_Surface *cvt = SDL_ConvertSurface(png, tmp->format, 0);
-        memcpy(wl.bg, cvt->pixels, LCD_W * LCD_H * 2);
-        SDL_FreeSurface(cvt);
-        SDL_FreeSurface(tmp);
-        SDL_FreeSurface(png);
-    }
 
     return 0;
 }

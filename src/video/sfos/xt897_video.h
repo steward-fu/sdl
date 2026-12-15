@@ -1,12 +1,12 @@
 // LGPL-2.1 License
-// (C) 2025 Steward Fu <steward.fu@gmail.com>
+// (C) 2026 Steward Fu <steward.fu@gmail.com>
 
 #include "SDL_config.h"
 
 #if SDL_VIDEO_DRIVER_SFOS
 
-#ifndef __SFOS_VIDEO_H__
-#define __SFOS_VIDEO_H__
+#ifndef __XT897_VIDEO_H__
+#define __XT897_VIDEO_H__
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,26 +34,16 @@
 #define _THIS SDL_VideoDevice *this
 
 #define DEBUG       0
-#define MAX_FB      2
 #define MAX_PATH    255
 
-#if defined(QX1000) || defined(QX1050)
-#define LCD_W       1080
-#define LCD_H       2160
-#define DEV_PATH    "/dev/input/event3"
-#endif
-
-#if defined(XT897)
 #define LCD_W       540
 #define LCD_H       960
 #define DEV_PATH    "/dev/input/event1"
-#endif
 
-#if defined(XT894)
-#define LCD_W       540
-#define LCD_H       960
-#define DEV_PATH    "/dev/input/event3"
-#endif
+typedef enum {
+    FILTER_PIXEL = 0,
+    FILTER_BLUR
+} xt897_filter_t;
 
 typedef struct {
     struct wl_shell *shell;
@@ -96,12 +86,15 @@ typedef struct {
     int draw_ready;
 
     int flip;
+    int preflip;
+    int aspect;
     int swap_color;
 
-    void *bg;
-    void *fg;
-    void *pixels;
-} wayland;
+    void* pixels[2];
+
+    int vsync;
+    xt897_filter_t filter;
+} xt897_wayland_t;
 
 #endif
 

@@ -1,8 +1,0 @@
-SDL v1.2 for F(x)tec Pro1-X (QX1050) smartphone.
-
-How to build the source code:
-$ ./autogen.sh
-$ ./configure --enable-qx1050 --build=arm-linux
-
-08/11/2025
-Steward Fu
