@@ -28,7 +28,6 @@ $ ./configure --enable-xt894 --build=arm-linux
 $ make -j4
 $ sudo make install
 ```
-![image](image/xt894.jpg)  
 
 ## Motorola Photon Q (XT897)
 ```
@@ -40,7 +39,6 @@ $ ./configure --enable-xt897 --build=arm-linux
 $ make -j4
 $ sudo make install
 ```
-![image](image/xt897.jpg)  
 
 ## F(x)tec Pro1 (QX1000)
 ```
@@ -52,4 +50,3 @@ $ ./configure --enable-qx1000 --build=arm-linux
 $ make -j4
 $ sudo make install
 ```
-![image](image/qx1000.jpg)
