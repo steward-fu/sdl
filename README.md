@@ -1,9 +1,5 @@
 # SDL v1.2 Ported for SailfishOS  
 This repository contains the SDL v1.2 source code, ported for the following handheld devices:  
-- F(x)tec Pro1 (QX1000)  
-  Utilizes Wayland Client for rendering and is only supported on Sailfish OS v4.4.0.72.
-- Motorola Droid 4 (XT894)  
-  Utilizes Wayland Client for rendering and is only supported on Sailfish OS v4.6.0.15.
 - Motorola Photon Q (XT897)  
   Utilizes Wayland Client for rendering and is only supported on Sailfish OS v4.4.0.68.
 
@@ -18,17 +14,6 @@ sdl-1.2-image-1.2.12.tar.gz
 sdl-1.2-mixer-1.2.12.tar.gz
 ```
 
-## Motorola Droid 4 (XT894)
-```
-$ cd
-$ git clone https://github.com/steward-fu/sdl
-$ cd sdl
-$ ./autogen.sh
-$ ./configure --enable-xt894 --build=arm-linux
-$ make -j4
-$ sudo make install
-```
-
 ## Motorola Photon Q (XT897)
 ```
 $ cd
@@ -36,17 +21,6 @@ $ git clone https://github.com/steward-fu/sdl
 $ cd sdl
 $ ./autogen.sh
 $ ./configure --enable-xt897 --build=arm-linux
-$ make -j4
-$ sudo make install
-```
-
-## F(x)tec Pro1 (QX1000)
-```
-$ cd
-$ git clone https://github.com/steward-fu/sdl
-$ cd sdl
-$ ./autogen.sh
-$ ./configure --enable-qx1000 --build=arm-linux
 $ make -j4
 $ sudo make install
 ```
