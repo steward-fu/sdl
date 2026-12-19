@@ -160,6 +160,7 @@ static struct wl_registry_listener cb_global = {
     .global_remove = cb_remove
 };
 
+#if 0
 static void* disp_handler(void* pParam)
 {
     debug("%s++\n", __func__);
@@ -178,6 +179,37 @@ static void* disp_handler(void* pParam)
     debug("%s--\n", __func__);
     return NULL;
 }
+#else
+static void* disp_handler(void* pParam)
+{
+    struct pollfd pfd = { 0 };
+
+    wl.disp_ready = 1;
+    while (wl.thread.running) {
+        if (!wl.draw_ready) {
+            usleep(15000);
+            continue;
+        }
+
+        while (wl_display_prepare_read(wl.display) != 0) {
+            wl_display_dispatch_pending(wl.display);
+        }
+        wl_display_flush(wl.display);
+
+        pfd.fd = wl_display_get_fd(wl.display);
+        pfd.events = POLLIN;
+        if (poll(&pfd, 1, 100) > 0) {
+            wl_display_read_events(wl.display);
+            wl_display_dispatch_pending(wl.display);
+        }
+        else {
+            wl_display_cancel_read(wl.display);
+        }
+    }
+    wl.disp_ready = 0;
+    return NULL;
+}
+#endif
 
 static void* input_handler(void* pParam)
 {
@@ -270,11 +302,6 @@ static void wl_quit(void)
     wl_compositor_destroy(wl.compositor);
     wl_registry_destroy(wl.registry);
     wl_display_disconnect(wl.display);
-
-    for (int i = 0; i < 2; i++) {
-        free(wl.pixels[i]);
-        wl.pixels[i] = NULL;
-    }
 }
 
 static void wl_init(void)
@@ -304,7 +331,7 @@ static void wl_init(void)
     debug("%s, wl.region @%p\n", __func__, wl.region);
 }
 
-static int apply_shader_code(const char *name)
+static int change_shader_code(const char *name)
 {
     int r = 0;
     GLint success = 0;
@@ -394,7 +421,6 @@ static void egl_init(void)
     EGLint major = 0;
     EGLint minor = 0;
     EGLConfig cfg = 0;
-    const char *shader = "LCD3X";
 
     wl.egl.display = eglGetDisplay((EGLNativeDisplayType)wl.display);
     eglInitialize(wl.egl.display, &major, &minor);
@@ -404,7 +430,7 @@ static void egl_init(void)
     wl.egl.context = eglCreateContext(wl.egl.display, cfg, EGL_NO_CONTEXT, ctx_cfg);
     eglMakeCurrent(wl.egl.display, wl.egl.surface, wl.egl.surface, wl.egl.context);
 
-    apply_shader_code(shader);
+    change_shader_code(wl.shader_name);
 
     glGenTextures(1, &wl.egl.tex);
     glBindTexture(GL_TEXTURE_2D, wl.egl.tex);
@@ -448,6 +474,11 @@ static void* draw_handler(void* pParam)
     eglSwapInterval(wl.egl.display, 1);
 
     while (wl.thread.running) {
+        if (wl.change_shader) {
+            wl.change_shader = 0;
+            change_shader_code(wl.shader_name);
+        }
+
         if (wl.disp_ready && wl.preflip != wl.flip) {
             const int w = wl.info.w;
             const int h = wl.info.h;
@@ -505,6 +536,10 @@ static void* draw_handler(void* pParam)
         else {
             usleep(10);
         }
+    }
+
+    while (wl.disp_ready) {
+        usleep(1000);
     }
 
     egl_quit();
@@ -567,6 +602,8 @@ static int video_init(_THIS, SDL_PixelFormat* vformat)
 
     debug("%s\n", __func__);
 
+    memset(&wl, 0, sizeof(wl));
+
     var = getenv("SFOS_BLUR");
     if (var && !strcmp(var, "1")) {
         wl.filter = FILTER_BLUR;
@@ -581,6 +618,10 @@ static int video_init(_THIS, SDL_PixelFormat* vformat)
     }
     else {
         wl.aspect = 0;
+    }
+
+    for (int i = 0; i < 2; i++) {
+        wl.pixels[i] = malloc(LCD_W * LCD_H * 4);
     }
 
     wl.thread.running = 1;
@@ -659,13 +700,6 @@ static SDL_Surface* set_video_mode(_THIS, SDL_Surface* current, int w, int h, in
 		SDL_SetError("failed to allocate new pixel format for requested mode");
 		return NULL;
 	}
-
-    for (int i = 0; i < 2; i++) {
-        if (wl.pixels[i]) {
-            free(wl.pixels[i]);
-        }
-        wl.pixels[i] = calloc(w * h * (bpp / 8), 1);
-    }
 
     wl.flip = 0;
     wl.preflip = 0;
@@ -751,6 +785,10 @@ static int set_colors(_THIS, int firstcolor, int ncolors, SDL_Color* colors)
 
 static void video_quit(_THIS)
 {
+    for (int i = 0; i < 2; i++) {
+        free(wl.pixels[i]);
+        wl.pixels[i] = NULL;
+    }
     debug("%s\n", __func__);
 }
 
@@ -806,11 +844,32 @@ VideoBootStrap sfos_bootstrap = {
     create_device
 };
 
-int swap_color(int val)
+int SDL_SwapColor(int val)
 {
-    wl.swap_color = !!val;
+    int pre = wl.swap_color;
 
-    return 0;
+    wl.swap_color = !!val;
+    return pre;
+}
+
+int SDL_ChangeShaderCode(const char *name)
+{
+    int r = -1;
+
+    if (name == NULL) {
+        if (wl.shader_name[0]) {
+            r = 0;
+            wl.shader_name[0] = 0;
+            wl.change_shader = 1;
+        }
+    }
+    else if (strcmp(name, wl.shader_name)){
+        r = 0;
+        strcpy(wl.shader_name, name);
+        wl.change_shader = 1;
+    }
+
+    return r;
 }
 
 #endif

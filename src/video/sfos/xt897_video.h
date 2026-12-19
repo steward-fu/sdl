@@ -82,6 +82,8 @@ typedef struct {
         pthread_t id[3];
     } thread;
 
+    int change_shader;
+    char shader_name[32];
     int disp_ready;
     int draw_ready;
 
