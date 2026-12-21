@@ -14,6 +14,10 @@
 
 #include <SDL_image.h>
 
+#include <sched.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+
 #include "../SDL_sysvideo.h"
 #include "../SDL_pixels_c.h"
 #include "../../events/SDL_events_c.h"
@@ -66,80 +70,79 @@ static GLushort indices[] = {
 };
 
 static const char *def_vert_src =
-"   attribute vec4 vert_tex_pos;                                            \n"
-"   attribute vec2 vert_tex_coord;                                          \n"
-"   varying vec2 frag_tex_coord;                                            \n"
+    "attribute vec4 vert_tex_pos;\n"
+    "attribute vec2 vert_tex_coord;\n"
+    "varying vec2 frag_tex_coord;\n"
 
-"   void main()                                                             \n"
-"   {                                                                       \n"
-"       gl_Position = vec4(vert_tex_pos.y, -vert_tex_pos.x,                 \n"
-"                          vert_tex_pos.z,  vert_tex_pos.w);                \n"
-"       frag_tex_coord = vert_tex_coord;                                    \n"
-"}                                                                          \n";
+    "void main()\n"
+    "{\n"
+    "   gl_Position = vec4(vert_tex_pos.y, -vert_tex_pos.x, vert_tex_pos.z, vert_tex_pos.w);\n"
+    "   frag_tex_coord = vert_tex_coord;\n"
+    "}\n";
 
 static const char *def_frag_src =
-"   precision highp float;                                                  \n"
+    "precision highp float;\n"
 
-"   varying vec2 frag_tex_coord;                                            \n"
-"   uniform vec4 frag_screen;                                               \n"
-"   uniform sampler2D frag_tex_sampler;                                     \n"
+    "varying vec2 frag_tex_coord;\n"
+    "uniform vec4 frag_screen;\n"
+    "uniform sampler2D frag_tex_sampler;\n"
 
-"   void main()                                                             \n"
-"   {                                                                       \n"
-"       vec3 tex = texture2D(frag_tex_sampler, frag_tex_coord).rgb;         \n"
-"       gl_FragColor = vec4(tex, 1.0);                                      \n"
-"   }                                                                       \n";
+    "void main()\n"
+    "{\n"
+    "   vec3 tex = texture2D(frag_tex_sampler, frag_tex_coord).rgb;\n"
+    "   gl_FragColor = vec4(tex, 1.0);\n"
+    "}\n";
 
 static const char *def_frag_lcd1x_src =
-"precision highp float;\n"
+    "precision highp float;\n"
 
-"uniform vec4 frag_screen;\n"
-"varying vec2 frag_tex_coord;\n"
-"uniform sampler2D frag_tex_sampler;\n"
+    "uniform vec4 frag_screen;\n"
+    "varying vec2 frag_tex_coord;\n"
+    "uniform sampler2D frag_tex_sampler;\n"
 
-"#define BRIGHTEN_SCANLINES 16.0\n"
-"#define BRIGHTEN_LCD 4.0\n"
+    "#define BRIGHTEN_SCANLINES 16.0\n"
+    "#define BRIGHTEN_LCD 4.0\n"
+    "#define PI 3.141592654\n"
 
-"#define PI 3.141592654\n"
+    "const float NDS_SCREEN_HEIGHT = 240.0;\n"
+    "const float INV_BRIGHTEN_SCANLINES_INC = 1.0 / (BRIGHTEN_SCANLINES + 1.0);\n"
+    "const float INV_BRIGHTEN_LCD_INC = 1.0 / (BRIGHTEN_LCD + 1.0);\n"
 
-"const float NDS_SCREEN_HEIGHT = 240.0;\n"
-"const float INV_BRIGHTEN_SCANLINES_INC = 1.0 / (BRIGHTEN_SCANLINES + 1.0);\n"
-"const float INV_BRIGHTEN_LCD_INC = 1.0 / (BRIGHTEN_LCD + 1.0);\n"
+    "void main()\n"
+    "{\n"
+    "   vec2 angle = 2.0 * PI * (((frag_tex_coord.xy * frag_screen.zw) * NDS_SCREEN_HEIGHT * frag_screen.y) - 0.25);\n"
 
-"void main()\n"
-"{\n"
-"	vec2 angle = 2.0 * PI * (((frag_tex_coord.xy * frag_screen.zw) * NDS_SCREEN_HEIGHT * frag_screen.y) - 0.25);\n"
+    "   float yfactor = (BRIGHTEN_SCANLINES + sin(angle.y)) * INV_BRIGHTEN_SCANLINES_INC;\n"
+    "   float xfactor = (BRIGHTEN_LCD + sin(angle.x)) * INV_BRIGHTEN_LCD_INC;\n"
 
-"	float yfactor = (BRIGHTEN_SCANLINES + sin(angle.y)) * INV_BRIGHTEN_SCANLINES_INC;\n"
-"	float xfactor = (BRIGHTEN_LCD + sin(angle.x)) * INV_BRIGHTEN_LCD_INC;\n"
+    "   vec3 colour = texture2D(frag_tex_sampler, frag_tex_coord.xy).rgb;\n"
+    "   colour.rgb = yfactor * xfactor * colour.rgb;\n"
 
-"	vec3 colour = texture2D(frag_tex_sampler, frag_tex_coord.xy).rgb;\n"
-"	colour.rgb = yfactor * xfactor * colour.rgb;\n"
-
-"	gl_FragColor = vec4(colour.rgb, 1.0);\n"
-"}";
+    "   gl_FragColor = vec4(colour.rgb, 1.0);\n"
+    "}";
 
 static const char *def_frag_lcd3x_src =
-"precision highp float;\n"
+    "precision highp float;\n"
 
-"uniform vec4 frag_screen;\n"
-"varying vec2 frag_tex_coord;\n"
-"uniform sampler2D frag_tex_sampler;\n"
+    "uniform vec4 frag_screen;\n"
+    "varying vec2 frag_tex_coord;\n"
+    "uniform sampler2D frag_tex_sampler;\n"
 
-"#define PI 3.141592654\n"
-"#define brighten_scanlines 16.0\n"
-"#define brighten_lcd 4.0\n"
-"void main()\n"
-"{\n"
-"    vec3 res = texture2D(frag_tex_sampler, frag_tex_coord).xyz;\n"
-"    vec2 omega = PI * 2.0 * frag_screen.xy;\n"
-"    vec3 offsets = PI * vec3(0.5, 0.5 - (2.0 / 3.0), 0.5 - (4.0 / 3.0));\n"
-"    vec2 angle = frag_tex_coord * omega;\n"
-"    float yfactor = (brighten_scanlines + sin(angle.y)) / (brighten_scanlines + 1.0);\n"
-"    vec3 xfactors = (brighten_lcd + sin(angle.x + offsets)) / (brighten_lcd + 1.0);\n"
-"    vec3 color = yfactor * xfactors * res;\n"
-"    gl_FragColor = vec4(color.x, color.y, color.z, 1.0);\n"
-"}\n";
+    "#define PI 3.141592654\n"
+    "#define brighten_scanlines 16.0\n"
+    "#define brighten_lcd 4.0\n"
+
+    "void main()\n"
+    "{\n"
+    "   vec3 res = texture2D(frag_tex_sampler, frag_tex_coord).xyz;\n"
+    "   vec2 omega = PI * 2.0 * frag_screen.xy;\n"
+    "   vec3 offsets = PI * vec3(0.5, 0.5 - (2.0 / 3.0), 0.5 - (4.0 / 3.0));\n"
+    "   vec2 angle = frag_tex_coord * omega;\n"
+    "   float yfactor = (brighten_scanlines + sin(angle.y)) / (brighten_scanlines + 1.0);\n"
+    "   vec3 xfactors = (brighten_lcd + sin(angle.x + offsets)) / (brighten_lcd + 1.0);\n"
+    "   vec3 color = yfactor * xfactors * res;\n"
+    "   gl_FragColor = vec4(color.x, color.y, color.z, 1.0);\n"
+    "}\n";
 
 static void cb_handle(void* dat, struct wl_registry* reg, uint32_t id, const char* intf, uint32_t ver)
 {
@@ -160,26 +163,6 @@ static struct wl_registry_listener cb_global = {
     .global_remove = cb_remove
 };
 
-#if 0
-static void* disp_handler(void* pParam)
-{
-    debug("%s++\n", __func__);
-
-    wl.disp_ready = 1;
-    while (wl.thread.running) {
-        if (wl.draw_ready) {
-            wl_display_dispatch(wl.display);
-        }
-        else {
-            usleep(15000);
-        }
-    }
-    wl.disp_ready = 0;
-
-    debug("%s--\n", __func__);
-    return NULL;
-}
-#else
 static void* disp_handler(void* pParam)
 {
     struct pollfd pfd = { 0 };
@@ -209,7 +192,6 @@ static void* disp_handler(void* pParam)
     wl.disp_ready = 0;
     return NULL;
 }
-#endif
 
 static void* input_handler(void* pParam)
 {
@@ -267,15 +249,6 @@ static const struct wl_shell_surface_listener cb_shell_surf = {
 
 static void egl_quit(void)
 {
-#if 0
-    eglSwapBuffers(wl.egl.display, wl.egl.surface);
-    eglDestroySurface(wl.egl.display, wl.egl.surface);
-    eglDestroyContext(wl.egl.display, wl.egl.context);
-    eglTerminate(wl.egl.display);
-
-    glUseProgram(0);
-    glDeleteProgram(wl.egl.program);
-#else
     glUseProgram(0);
     if (wl.egl.program) {
         glDeleteProgram(wl.egl.program);
@@ -290,12 +263,11 @@ static void egl_quit(void)
     eglDestroySurface(wl.egl.display, wl.egl.surface);
     eglDestroyContext(wl.egl.display, wl.egl.context);
     eglTerminate(wl.egl.display);
-#endif
 }
 
 static void wl_quit(void)
 {
-    wl_egl_window_destroy(wl.window);
+    wl_egl_window_destroy(wl.egl.window);
     wl_shell_surface_destroy(wl.shell_surface);
     wl_shell_destroy(wl.shell);
     wl_surface_destroy(wl.surface);
@@ -321,14 +293,7 @@ static void wl_init(void)
     wl.region = wl_compositor_create_region(wl.compositor);
     wl_region_add(wl.region, 0, 0, LCD_W, LCD_H);
     wl_surface_set_opaque_region(wl.surface, wl.region);
-    wl.window = wl_egl_window_create(wl.surface, LCD_W, LCD_H);
-
-    debug("%s, wl.display @%p\n", __func__, wl.display);
-    debug("%s, wl.registry @%p\n", __func__, wl.registry);
-    debug("%s, wl.surface @%p\n", __func__, wl.surface);
-    debug("%s, wl.shell @%p\n", __func__, wl.shell);
-    debug("%s, wl.shell_surface @%p\n", __func__, wl.shell_surface);
-    debug("%s, wl.region @%p\n", __func__, wl.region);
+    wl.egl.window = wl_egl_window_create(wl.surface, LCD_W, LCD_H);
 }
 
 static int change_shader_code(const char *name)
@@ -426,7 +391,7 @@ static void egl_init(void)
     eglInitialize(wl.egl.display, &major, &minor);
     eglGetConfigs(wl.egl.display, NULL, 0, &cnt);
     eglChooseConfig(wl.egl.display, surf_cfg, &cfg, 1, &cnt);
-    wl.egl.surface = eglCreateWindowSurface(wl.egl.display, cfg, wl.window, NULL);
+    wl.egl.surface = eglCreateWindowSurface(wl.egl.display, cfg, wl.egl.window, NULL);
     wl.egl.context = eglCreateContext(wl.egl.display, cfg, EGL_NO_CONTEXT, ctx_cfg);
     eglMakeCurrent(wl.egl.display, wl.egl.surface, wl.egl.surface, wl.egl.context);
 
@@ -464,48 +429,72 @@ static void* draw_handler(void* pParam)
     int tex_h = 0;
     GLenum tex_fmt = 0;
     GLenum tex_type = 0;
+    char shader[sizeof(wl.shader_name)] = { 0 };
+    GLfloat vert[20] = { 0 };
 
     debug("%s++\n", __func__);
 
     wl_init();
     egl_init();
+    eglSwapInterval(wl.egl.display, 1);
     wl.draw_ready = 1;
 
-    eglSwapInterval(wl.egl.display, 1);
+    while (1) {
+        int idx = -1;
+        int shader_changed = 0;
+        int w = 0, h = 0, bpp = 0, swap = 0;
+        unsigned int seq = 0;
 
-    while (wl.thread.running) {
-        if (wl.change_shader) {
-            wl.change_shader = 0;
-            change_shader_code(wl.shader_name);
+        pthread_mutex_lock(&wl.lock);
+        while (wl.thread.running && !wl.change_shader && !(wl.new_frame && wl.disp_ready)) {
+            pthread_cond_wait(&wl.frame_cond, &wl.lock);
+        }
+        if (!wl.thread.running) {
+            pthread_mutex_unlock(&wl.lock);
+            break;
         }
 
-        if (wl.disp_ready && wl.preflip != wl.flip) {
-            const int w = wl.info.w;
-            const int h = wl.info.h;
-            const int bpp = wl.info.bpp;
-            const GLenum fmt = (bpp == 16) ? GL_RGB : (wl.swap_color ? GL_BGRA : GL_RGBA);
+        if (wl.change_shader) {
+            wl.change_shader = 0;
+            shader_changed = 1;
+            memcpy(shader, wl.shader_name, sizeof(shader));
+        }
+
+        if (wl.new_frame && wl.disp_ready) {
+            int t = wl.front;
+
+            wl.front = wl.ready;
+            wl.ready = t;
+            wl.new_frame = 0;
+
+            idx = wl.front;
+            seq = wl.submit_seq;
+            w = wl.info.w;
+            h = wl.info.h;
+            bpp = wl.info.bpp;
+            swap = wl.swap_color;
+            memcpy(vert, wl.vertices, sizeof(vert));
+        }
+        pthread_mutex_unlock(&wl.lock);
+
+        if (shader_changed) {
+            change_shader_code(shader[0] ? shader : NULL);
+            glEnableVertexAttribArray(wl.egl.pos);
+            glEnableVertexAttribArray(wl.egl.coord);
+            glUniform1i(wl.egl.sampler, 0);
+        }
+
+        if (idx < 0) {
+            continue;
+        }
+
+        if ((w > 0) && (h > 0) && (bpp > 0)) {
+            const GLenum fmt = (bpp == 16) ? GL_RGB : (swap ? GL_BGRA : GL_RGBA);
             const GLenum type = (bpp == 16) ? GL_UNSIGNED_SHORT_5_6_5 : GL_UNSIGNED_BYTE;
 
-            wl.preflip = wl.flip;
-
-            glUniform4f(wl.egl.screen, wl.info.w, wl.info.h, 1.0 / wl.info.w, 1.0 / wl.info.h);
-            glVertexAttribPointer(
-                wl.egl.pos,
-                3,
-                GL_FLOAT,
-                GL_FALSE,
-                5 * sizeof(GLfloat),
-                fb_vertices
-            );
-
-            glVertexAttribPointer(
-                wl.egl.coord,
-                2,
-                GL_FLOAT,
-                GL_FALSE,
-                5 * sizeof(GLfloat),
-                &fb_vertices[3]
-            );
+            glUniform4f(wl.egl.screen, w, h, 1.0 / w, 1.0 / h);
+            glVertexAttribPointer(wl.egl.pos, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(GLfloat), vert);
+            glVertexAttribPointer(wl.egl.coord, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(GLfloat), &vert[3]);
 
             if ((w != tex_w) || (h != tex_h) || (fmt != tex_fmt) || (type != tex_type)) {
                 glTexImage2D(GL_TEXTURE_2D, 0, fmt, w, h, 0, fmt, type, NULL);
@@ -514,28 +503,19 @@ static void* draw_handler(void* pParam)
                 tex_fmt = fmt;
                 tex_type = type;
             }
-            glTexSubImage2D(
-                GL_TEXTURE_2D,
-                0,
-                0,
-                0,
-                w,
-                h,
-                fmt,
-                type,
-                wl.pixels[wl.preflip ^ 1]
-            );
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, fmt, type, wl.pixels[idx]);
             glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, indices);
-
-            wl.vsync = 1;
-            eglSwapBuffers(wl.egl.display, wl.egl.surface);
-
-            glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
-            glClear(GL_COLOR_BUFFER_BIT);
         }
-        else {
-            usleep(10);
-        }
+
+        pthread_mutex_lock(&wl.lock);
+        wl.done_seq = seq;
+        pthread_cond_broadcast(&wl.done_cond);
+        pthread_mutex_unlock(&wl.lock);
+
+        eglSwapBuffers(wl.egl.display, wl.egl.surface);
+
+        glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
     }
 
     while (wl.disp_ready) {
@@ -551,6 +531,23 @@ static void* draw_handler(void* pParam)
     return NULL;
 }
 
+static void stop_threads(void)
+{
+    if (!wl.thread.running) {
+        return;
+    }
+
+    pthread_mutex_lock(&wl.lock);
+    wl.thread.running = 0;
+    pthread_cond_broadcast(&wl.frame_cond);
+    pthread_cond_broadcast(&wl.done_cond);
+    pthread_mutex_unlock(&wl.lock);
+
+    pthread_join(wl.thread.id[0], NULL);
+    pthread_join(wl.thread.id[1], NULL);
+    pthread_join(wl.thread.id[2], NULL);
+}
+
 static int available(void)
 {
     debug("%s\n", __func__);
@@ -562,12 +559,7 @@ static void delete_device(SDL_VideoDevice* device)
 {
     debug("%s\n", __func__);
 
-    if (wl.thread.running) {
-        wl.thread.running = 0;
-        pthread_join(wl.thread.id[0], NULL);
-        pthread_join(wl.thread.id[1], NULL);
-        pthread_join(wl.thread.id[2], NULL);
-    }
+    stop_threads();
 
     if (device) {
         SDL_free(device);
@@ -596,6 +588,52 @@ static SDL_Rect** list_modes(_THIS, SDL_PixelFormat* format, Uint32 flags)
     return (SDL_Rect**)-1;
 }
 
+static void raise_priority(void)
+{
+    const char *var = getenv("SFOS_PRIORITY");
+    pid_t tid = (pid_t)syscall(SYS_gettid);
+    int want = -10;
+    struct rlimit rl;
+
+    if (var && (!strcmp(var, "0") || !strcmp(var, "off"))) {
+        return;
+    }
+
+    if (var && !strcmp(var, "fifo")) {
+        if ((getrlimit(RLIMIT_RTPRIO, &rl) == 0) && (rl.rlim_cur > 0)) {
+            struct sched_param sp = { 0 };
+
+            sp.sched_priority = (rl.rlim_cur < 5) ? (int)rl.rlim_cur : 5;
+            if (sched_setscheduler(0, SCHED_FIFO, &sp) == 0) {
+                debug("priority: SCHED_FIFO %d\n", sp.sched_priority);
+                return;
+            }
+        }
+        debug("priority: SCHED_FIFO not allowed (%s), using nice\n", strerror(errno));
+    }
+    else if (var && var[0]) {
+        want = atoi(var);
+        if ((want < -20) || (want > 0)) {
+            want = -10;
+        }
+    }
+
+    if (getrlimit(RLIMIT_NICE, &rl) == 0) {
+        long lim = ((rl.rlim_cur == RLIM_INFINITY) || (rl.rlim_cur > 40)) ? 40 : (long)rl.rlim_cur;
+
+        if (want < (20 - (int)lim)) {
+            want = 20 - (int)lim;
+        }
+    }
+
+    if (setpriority(PRIO_PROCESS, tid, want) == 0) {
+        debug("priority: nice %d\n", want);
+    }
+    else {
+        debug("priority: setpriority(%d) failed (%s)\n", want, strerror(errno));
+    }
+}
+
 static int video_init(_THIS, SDL_PixelFormat* vformat)
 {
     const char *var = NULL;
@@ -603,6 +641,7 @@ static int video_init(_THIS, SDL_PixelFormat* vformat)
     debug("%s\n", __func__);
 
     memset(&wl, 0, sizeof(wl));
+    raise_priority();
 
     var = getenv("SFOS_BLUR");
     if (var && !strcmp(var, "1")) {
@@ -620,9 +659,25 @@ static int video_init(_THIS, SDL_PixelFormat* vformat)
         wl.aspect = 0;
     }
 
-    for (int i = 0; i < 2; i++) {
-        wl.pixels[i] = malloc(LCD_W * LCD_H * 4);
+    var = getenv("SFOS_VSYNC");
+    if (var && !strcmp(var, "0")) {
+        wl.wait_vsync = 0;
     }
+    else {
+        wl.wait_vsync = 1;
+    }
+
+    pthread_mutex_init(&wl.lock, NULL);
+    pthread_cond_init(&wl.frame_cond, NULL);
+    pthread_cond_init(&wl.done_cond, NULL);
+
+    for (int i = 0; i < 3; i++) {
+        wl.pixels[i] = calloc(1, LCD_W * LCD_H * 4);
+    }
+    wl.back = 0;
+    wl.ready = 1;
+    wl.front = 2;
+    memcpy(wl.vertices, fb_vertices, sizeof(wl.vertices));
 
     wl.thread.running = 1;
     pthread_create(&wl.thread.id[0], NULL, disp_handler, NULL);
@@ -670,14 +725,15 @@ static int change_geometry(int w, int h, int bpp)
     float y0 = ((float)(wl.info.h * scale) / LCD_W);
     float x0 = ((float)(wl.info.w * scale) / LCD_H);
 
-    fb_vertices[0] = -x0;
-    fb_vertices[1] = y0;
-    fb_vertices[5] = -x0;
-    fb_vertices[6] = -y0;
-    fb_vertices[10] =  x0;
-    fb_vertices[11] = -y0;
-    fb_vertices[15] =  x0;
-    fb_vertices[16] =  y0;
+    memcpy(wl.vertices, fb_vertices, sizeof(wl.vertices));
+    wl.vertices[0] = -x0;
+    wl.vertices[1] = y0;
+    wl.vertices[5] = -x0;
+    wl.vertices[6] = -y0;
+    wl.vertices[10] =  x0;
+    wl.vertices[11] = -y0;
+    wl.vertices[15] =  x0;
+    wl.vertices[16] =  y0;
 
     return 0;
 }
@@ -694,20 +750,21 @@ static SDL_Surface* set_video_mode(_THIS, SDL_Surface* current, int w, int h, in
         current
     );
 
+    pthread_mutex_lock(&wl.lock);
     change_geometry(w, h, bpp);
+    wl.new_frame = 0;
+    pthread_mutex_unlock(&wl.lock);
 
-	if (!SDL_ReallocFormat(current, bpp, 0, 0, 0, 0)) {
-		SDL_SetError("failed to allocate new pixel format for requested mode");
-		return NULL;
-	}
+    if (!SDL_ReallocFormat(current, bpp, 0, 0, 0, 0)) {
+        SDL_SetError("failed to allocate new pixel format for requested mode");
+        return NULL;
+    }
 
-    wl.flip = 0;
-    wl.preflip = 0;
-	current->flags = flags | SDL_PREALLOC;
-	current->w = w;
-	current->h = h;
+    current->flags = flags | SDL_PREALLOC;
+    current->w = w;
+    current->h = h;
     current->pitch = w * (bpp / 8);
-    current->pixels = wl.pixels[wl.flip];
+    current->pixels = wl.pixels[wl.back];
 
     return current;
 }
@@ -733,47 +790,56 @@ static void unlock_hw_surface(_THIS, SDL_Surface* surface)
 {
 }
 
-static int flip_hw_surface(_THIS, SDL_Surface* surface)
+static int flip_frame(SDL_Surface* surface)
 {
-    debug("call %s, wl.disp_ready:%d, wl.draw_ready:%d, surface:%p, w:%d, h:%d, bpp:%d\n",
-        __func__,
-        wl.disp_ready,
-        wl.draw_ready,
-        surface,
-        wl.info.w,
-        wl.info.h,
-        wl.info.bpp
-    );
+    int submitted = -1;
 
-    if (wl.disp_ready && wl.draw_ready && wl.info.w && wl.info.h && wl.info.bpp) {
-        wl.vsync = 0;
+    pthread_mutex_lock(&wl.lock);
+    if (wl.thread.running && wl.disp_ready && wl.draw_ready && wl.info.w && wl.info.h && wl.info.bpp) {
+        unsigned int seq = 0;
 
-        wl.flip ^= 1;
-        surface->pixels = wl.pixels[wl.flip];
+        submitted = wl.back;
+        wl.back = wl.ready;
+        wl.ready = submitted;
+        wl.new_frame = 1;
+        seq = ++wl.submit_seq;
+        surface->pixels = wl.pixels[wl.back];
+        pthread_cond_signal(&wl.frame_cond);
 
-        while (wl.vsync == 0) {
-            usleep(10);
+        if (wl.wait_vsync) {
+            while (wl.thread.running && ((int)(wl.done_seq - seq) < 0)) {
+                pthread_cond_wait(&wl.done_cond, &wl.lock);
+            }
         }
-
         debug("flip complete\n");
     }
     else {
         debug("invalid parameters, not flip screen\n");
     }
+    pthread_mutex_unlock(&wl.lock);
 
+    return submitted;
+}
+
+static int flip_hw_surface(_THIS, SDL_Surface* surface)
+{
+    flip_frame(surface);
     return 0;
 }
 
 static void update_rects(_THIS, int numrects, SDL_Rect* rects)
 {
+    int prev = -1;
     SDL_Surface *s = this->screen;
 
     if (!s || (numrects <= 0)) {
         return;
     }
 
-    flip_hw_surface(this, s);
-    memcpy(wl.pixels[wl.flip], wl.pixels[wl.flip ^ 1], s->pitch * s->h);
+    prev = flip_frame(s);
+    if (prev >= 0) {
+        memcpy(s->pixels, wl.pixels[prev], s->pitch * s->h);
+    }
 }
 
 static int set_colors(_THIS, int firstcolor, int ncolors, SDL_Color* colors)
@@ -785,7 +851,9 @@ static int set_colors(_THIS, int firstcolor, int ncolors, SDL_Color* colors)
 
 static void video_quit(_THIS)
 {
-    for (int i = 0; i < 2; i++) {
+    stop_threads();
+
+    for (int i = 0; i < 3; i++) {
         free(wl.pixels[i]);
         wl.pixels[i] = NULL;
     }
@@ -846,9 +914,12 @@ VideoBootStrap sfos_bootstrap = {
 
 int SDL_SwapColor(int val)
 {
-    int pre = wl.swap_color;
+    int pre = 0;
 
+    pthread_mutex_lock(&wl.lock);
+    pre = wl.swap_color;
     wl.swap_color = !!val;
+    pthread_mutex_unlock(&wl.lock);
     return pre;
 }
 
@@ -856,6 +927,7 @@ int SDL_ChangeShaderCode(const char *name)
 {
     int r = -1;
 
+    pthread_mutex_lock(&wl.lock);
     if (name == NULL) {
         if (wl.shader_name[0]) {
             r = 0;
@@ -865,9 +937,13 @@ int SDL_ChangeShaderCode(const char *name)
     }
     else if (strcmp(name, wl.shader_name)){
         r = 0;
-        strcpy(wl.shader_name, name);
+        snprintf(wl.shader_name, sizeof(wl.shader_name), "%s", name);
         wl.change_shader = 1;
     }
+    if (r == 0) {
+        pthread_cond_signal(&wl.frame_cond);
+    }
+    pthread_mutex_unlock(&wl.lock);
 
     return r;
 }

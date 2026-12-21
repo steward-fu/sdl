@@ -51,11 +51,12 @@ typedef struct {
     struct wl_display *display;
     struct wl_surface *surface;
     struct wl_registry *registry;
-    struct wl_egl_window *window;
     struct wl_compositor *compositor;
     struct wl_shell_surface *shell_surface;
 
     struct {
+        struct wl_egl_window *window;
+
         EGLConfig config;
         EGLContext context;
         EGLDisplay display;
@@ -78,23 +79,33 @@ typedef struct {
     } info;
 
     struct {
-        int running;
+        volatile int running;
         pthread_t id[3];
     } thread;
 
-    int change_shader;
-    char shader_name[32];
-    int disp_ready;
-    int draw_ready;
+    pthread_mutex_t lock;
+    pthread_cond_t frame_cond;
+    pthread_cond_t done_cond;
 
-    int flip;
-    int preflip;
+    volatile int change_shader;
+    char shader_name[32];
+    volatile int disp_ready;
+    volatile int draw_ready;
+
+    int back;
+    int ready;
+    int front;
+    int new_frame;
+    unsigned int submit_seq;
+    unsigned int done_seq;
+
     int aspect;
     int swap_color;
+    int wait_vsync;
 
-    void* pixels[2];
+    void* pixels[3];
+    GLfloat vertices[20];
 
-    int vsync;
     xt897_filter_t filter;
 } xt897_wayland_t;
 
