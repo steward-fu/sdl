@@ -87,6 +87,10 @@ int SDL_InitSubSystem(Uint32 flags)
 	SDL_putenv("SDL_VIDEODRIVER=sfos");
 #endif
 
+#if SDL_VIDEO_DRIVER_PANDORA
+	SDL_putenv("SDL_VIDEODRIVER=pandora");
+#endif
+
 #if !SDL_VIDEO_DISABLED
 	/* Initialize the video/event subsystem */
 	if ( (flags & SDL_INIT_VIDEO) && !(SDL_initialized & SDL_INIT_VIDEO) ) {

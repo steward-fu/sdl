@@ -132,6 +132,9 @@ static VideoBootStrap *bootstrap[] = {
 #if SDL_VIDEO_DRIVER_SFOS
 	&sfos_bootstrap,
 #endif
+#if SDL_VIDEO_DRIVER_PANDORA
+	&pandora_bootstrap,
+#endif
 	NULL
 };
 

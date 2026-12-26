@@ -950,6 +950,22 @@ CheckSFOS()
     fi
 }
 
+CheckPandora()
+{
+    AC_ARG_ENABLE(pandora,
+        AS_HELP_STRING([--enable-pandora],[support Pandora [[default=no]]]),
+        , enable_pandora=no)
+
+    if test x$enable_pandora = xyes; then
+        AC_DEFINE(SDL_VIDEO_PANDORA)
+        AC_DEFINE(SDL_VIDEO_DRIVER_PANDORA)
+        SOURCES="$SOURCES $srcdir/src/video/pandora/*.c"
+        EXTRA_CFLAGS="$EXTRA_CFLAGS -DPANDORA"
+        EXTRA_LDFLAGS="$EXTRA_LDFLAGS -lEGL -lGLESv2"
+        have_video=no
+    fi
+}
+
 dnl Find the nanox include and library directories
 CheckNANOX()
 {
@@ -2388,6 +2404,7 @@ case "$host" in
         CheckX11
         CheckNANOX
         CheckSFOS
+        CheckPandora
         CheckFBCON
         CheckDirectFB
         CheckPS2GS

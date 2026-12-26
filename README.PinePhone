@@ -1,8 +1,0 @@
-SDL v1.2 for PINE64 PinePhone smartphone.
-
-How to build the source code:
-$ ./autogen.sh
-$ ./configure --enable-video-pinephone --build=arm-linux
-
-03/08/2025
-Steward Fu

@@ -1,0 +1,8 @@
+SDL v1.2 for Pandora handheld.
+
+How to build the source code:
+$ ./autogen.sh
+$ ./configure --enable-pandora --build=arm-linux
+
+25/12/2026
+Steward Fu
