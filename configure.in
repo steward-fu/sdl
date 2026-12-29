@@ -944,7 +944,12 @@ CheckSFOS()
         AC_DEFINE(SDL_VIDEO_XT897)
         AC_DEFINE(SDL_VIDEO_DRIVER_SFOS)
         SOURCES="$SOURCES $srcdir/src/video/sfos/*.c"
-        EXTRA_CFLAGS="$EXTRA_CFLAGS -DXT897 -I/usr/local/include/SDL"
+        EXTRA_CFLAGS="$EXTRA_CFLAGS -DXT897"
+        EXTRA_CFLAGS="$EXTRA_CFLAGS -marm"
+        EXTRA_CFLAGS="$EXTRA_CFLAGS -mcpu=cortex-a9"
+        EXTRA_CFLAGS="$EXTRA_CFLAGS -mtune=cortex-a15"
+        EXTRA_CFLAGS="$EXTRA_CFLAGS -mfpu=neon-vfpv4"
+        EXTRA_CFLAGS="$EXTRA_CFLAGS -I/usr/local/include/SDL"
         EXTRA_LDFLAGS="$EXTRA_LDFLAGS -lwayland-client -lwayland-egl -lEGL -lGLESv2 -lSDL_image"
         have_video=no
     fi
