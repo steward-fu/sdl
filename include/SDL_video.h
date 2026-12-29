@@ -384,6 +384,10 @@ extern DECLSPEC SDL_Rect ** SDLCALL SDL_ListModes(SDL_PixelFormat *format, Uint3
 extern DECLSPEC SDL_Surface * SDLCALL SDL_SetVideoMode
 			(int width, int height, int bpp, Uint32 flags);
 
+#if defined(XT897)
+extern DECLSPEC int SDLCALL SDL_ChangeShaderCode(const char *name);
+#endif
+
 /** @name SDL_Update Functions
  * These functions should not be called while 'screen' is locked.
  */
